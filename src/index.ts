@@ -10,93 +10,139 @@ const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
 })
 
-const start = async () => {
+function calculateSum(a: number, b: number) {
+    console.log('Gemini calculating sum of', a, 2);
+    return `Sum is ${a + b}`;
+}
 
-    const sumFunctionCall: FunctionDeclaration = {
-        name: 'sum',
-        description: 'This tool is used to find the sum of 2 numbers',
-        parametersJsonSchema: {
-            type: 'object',
-            properties: {
-                a: {
-                    type: 'number',
-                },
-                b: {
-                    type: 'number',
-                },
+function multiplyBy2(num: number) {
+    console.log('Gemini calculating multiplyBy2 for', num);
+    return `Result is ${2 * num}`
+}
+
+function raiseTo2(num: number) {
+    console.log('Gemini calculating raiseTo2 for', num);
+    return `Result is ${num * num}`
+}
+
+const sumFunctionCall: FunctionDeclaration = {
+    name: 'sum',
+    description: 'This tool is used to find the sum of 2 numbers',
+    parametersJsonSchema: {
+        type: 'object',
+        properties: {
+            a: {
+                type: 'number',
             },
-            required: ['a', 'b'],
+            b: {
+                type: 'number',
+            },
         },
-    };
+        required: ['a', 'b'],
+    },
+};
 
-    function calculateSum(a: number, b: number) {
-        return `Sum is ${a + b}`;
-    }
-
-
-    const response = await ai.models.generateContent({
-        model: 'gemini-2.0-flash',
-        contents: 'Whats the sum of 2 and 3',
-        config: {
-            tools: [{ functionDeclarations: [sumFunctionCall] }]
-        }
-    });
-
-    if (!response) {
-        process.exit()
-    }
-
-    const functionCalls = (response as any).functionCalls;
-
-    if (functionCalls && functionCalls.length > 0) {
-        console.log(`Processing ${functionCalls.length} function calls:`);
-
-        const functionResponses = [];
-
-        for (const call of functionCalls) {
-            console.log(`Executing: ${call.name} with args:`, call.args);
-
-            let functionResult;
-            switch (call.name) {
-                case 'sum':
-                    functionResult = calculateSum(call?.args?.a, call?.args?.b);
-                    break;
-                default:
-                    functionResult = 'Unknown function';
+const multiplyFunctionCall: FunctionDeclaration = {
+    name: 'multiply',
+    description: 'This tool is used to multiply the number by 2',
+    parametersJsonSchema: {
+        type: 'object',
+        properties: {
+            a: {
+                type: 'number'
             }
-
-            functionResponses.push({
-                functionResponse: {
-                    name: call.name,
-                    response: { result: functionResult }
-                }
-            });
-        }
-
-        let candidateContent = (response as any).candidates?.[0]?.content;
-        if (!candidateContent) {
-            candidateContent = { role: "model", parts: [{ text: "" }] };
-        }
-
-        const finalResult = await ai.models.generateContent({
-            model: 'gemini-2.0-flash',
-            contents: [
-                {
-                    role: "user",
-                    parts: [{ text: 'Whats the sum of 2 and 3' }]
-                },
-                candidateContent,
-                { role: 'user', parts: functionResponses }
-            ],
-        });
-        console.log(finalResult.text)
-    } else {
-        console.log('Direct response:', response.text);
+        },
+        required: ['a']
     }
+};
 
+const raiseTo2FunctionCall: FunctionDeclaration = {
+    name: 'raise',
+    description: 'This tool is used to raise to power 2',
+    parametersJsonSchema: {
+        type: 'object',
+        properties: {
+            a: {
+                type: 'number'
+            }
+        },
+        required: ['a']
+    }
+}
+
+const start = async (prompt: string) => {
+
+    let messages: any[] = [
+        { role: "user", parts: [{ text: prompt }] },
+    ];
+
+    while (true) {
+        const response = await ai.models.generateContent({
+            model: 'gemini-2.0-flash',
+            contents: messages,
+            config: {
+                tools: [{ functionDeclarations: [sumFunctionCall, multiplyFunctionCall, raiseTo2FunctionCall] }]
+            }
+        });
+
+        if (!response) {
+            console.log('No response, exiting the process!!');
+            process.exit()
+        }
+
+        const candidate = (response as any).candidates?.[0];
+        const parts = candidate?.content?.parts ?? [];
+        const functionCalls = parts.filter((p: any) => p.functionCall);
+
+        console.log('candidate -->', JSON.stringify(candidate));
+        console.log('parts --> ', JSON.stringify(parts));
+        console.log('functional calls -->', JSON.stringify(functionCalls));
+
+        if (functionCalls && functionCalls.length > 0) {
+            for (const callPart of functionCalls) {
+                const call = callPart.functionCall;
+                let result;
+
+                switch (call.name) {
+                    case "sum":
+                        result = calculateSum(call.args.a, call.args.b);
+                        break;
+                    case "multiply":
+                        result = multiplyBy2(call.args.a);
+                        break;
+                    case "raise":
+                        result = raiseTo2(call.args.a);
+                        break;
+                    default:
+                        result = "Unknown function";
+                }
+
+                messages.push({
+                    role: "model",
+                    parts: [callPart],
+                });
+                messages.push({
+                    role: "user",
+                    parts: [
+                        {
+                            functionResponse: {
+                                name: call.name,
+                                response: { result },
+                            },
+                        },
+                    ],
+                });
+            }
+        } else {
+            const finalText = parts.map((p: any) => p.text || "").join(" ");
+            console.log("✅ Final Answer:", finalText);
+            break;
+        }
+
+    }
 }
 
 app.listen(PORT, () => {
     console.log(`Server is listening on port: ${PORT}`)
-    start();
+    start('First calculate the sum of 2 and 3, then multiply the result by 2, then raise the power of 2');
 })
